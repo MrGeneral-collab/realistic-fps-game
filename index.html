@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ОПЕРАЦИЯ «ВЕКТОР» — 3D FPS</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Damage & effect overlays -->
+    <div id="damage-vignette"></div>
+    <div id="low-hp-vignette"></div>
+    <div id="scan-pulse"></div>
+    <div id="damage-dir">
+      <div class="dmg-arc" id="dmg-top"></div>
+      <div class="dmg-arc" id="dmg-right"></div>
+      <div class="dmg-arc" id="dmg-bottom"></div>
+      <div class="dmg-arc" id="dmg-left"></div>
+    </div>
+
+    <!-- In-game HUD -->
+    <div id="hud" class="hidden">
+      <!-- Top-left: Mission & Objective -->
+      <div id="hud-top-left" class="hud-panel">
+        <div class="mission-tag" id="hud-mission-tag">МИССИЯ 1 / 4</div>
+        <div class="mission-title" id="hud-mission-title">Ночной склад</div>
+        <div class="objective-row">
+          <span class="obj-icon">◈</span>
+          <span id="hud-objective-text">Зачистите патруль и скачайте данные</span>
+        </div>
+        <div class="objective-progress-wrap">
+          <div class="objective-counter" id="hud-objective-counter">Серверы: 0 / 3</div>
+          <div class="objective-timer hidden" id="hud-timer">02:00</div>
+        </div>
+        <div class="objective-sub" id="hud-enemies-left">Враги: 0</div>
+      </div>
+
+      <!-- Top-center: Boss HP bar (Level 4) -->
+      <div id="boss-hud" class="hidden">
+        <div class="boss-label">
+          <span id="boss-name">ЭКЗО-МЕХ «ТИТАН»</span>
+          <span id="boss-hp-text">100%</span>
+        </div>
+        <div class="boss-bar-bg">
+          <div class="boss-bar-fill" id="boss-bar-fill"></div>
+        </div>
+        <div class="boss-hint">Цельтесь в энергетическое ядро на груди (x2 урон)</div>
+      </div>
+
+      <!-- Top-right: Radar & Kill feed -->
+      <div id="hud-top-right">
+        <div class="radar-wrap">
+          <canvas id="radar-canvas" width="168" height="168"></canvas>
+          <div class="radar-label">РАДАР</div>
+          <div class="radar-compass" id="radar-compass">С</div>
+        </div>
+        <div id="kill-feed"></div>
+      </div>
+
+      <!-- Crosshair & Hitmarker -->
+      <div id="crosshair">
+        <span class="ch-line ch-top"></span>
+        <span class="ch-line ch-bottom"></span>
+        <span class="ch-line ch-left"></span>
+        <span class="ch-line ch-right"></span>
+        <span class="ch-dot"></span>
+      </div>
+      <div id="hitmarker">
+        <span class="hm-line hm-tl"></span>
+        <span class="hm-line hm-tr"></span>
+        <span class="hm-line hm-bl"></span>
+        <span class="hm-line hm-br"></span>
+      </div>
+
+      <!-- Center: Interaction prompt -->
+      <div id="interact-prompt" class="hidden">
+        <div class="interact-key">E</div>
+        <div class="interact-info">
+          <div id="interact-text">Скачать данные</div>
+          <div class="interact-bar-bg">
+            <div class="interact-bar-fill" id="interact-bar-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Notification banner -->
+      <div id="hud-toast" class="hidden"></div>
+
+      <!-- Bottom-left: Health, Armor, Stamina, Perks -->
+      <div id="hud-bottom-left" class="hud-panel">
+        <div class="vital-row">
+          <span class="vital-label">HP</span>
+          <div class="bar-bg hp-bg">
+            <div class="bar-fill hp-fill" id="hp-fill"></div>
+          </div>
+          <span class="vital-value" id="hp-value">100</span>
+        </div>
+        <div class="vital-row">
+          <span class="vital-label">БР</span>
+          <div class="bar-bg armor-bg">
+            <div class="bar-fill armor-fill" id="armor-fill"></div>
+          </div>
+          <span class="vital-value" id="armor-value">50</span>
+        </div>
+        <div class="vital-row small">
+          <span class="vital-label">ВЫН</span>
+          <div class="bar-bg stamina-bg">
+            <div class="bar-fill stamina-fill" id="stamina-fill"></div>
+          </div>
+        </div>
+        <div class="perk-row" id="perk-row"></div>
+      </div>
+
+      <!-- Bottom-right: Weapon & Ammo -->
+      <div id="hud-bottom-right" class="hud-panel">
+        <div class="weapon-slots" id="weapon-slots">
+          <div class="slot active" data-slot="0"><span class="slot-num">1</span><span class="slot-name" id="slot-name-0">M4A1</span></div>
+          <div class="slot" data-slot="1"><span class="slot-num">2</span><span class="slot-name" id="slot-name-1">MP5K</span></div>
+          <div class="slot" data-slot="2"><span class="slot-num">3</span><span class="slot-name" id="slot-name-2">P226</span></div>
+        </div>
+        <div class="weapon-current-name" id="hud-weapon-name">M4A1 Carbine</div>
+        <div class="ammo-row">
+          <span class="ammo-mag" id="hud-ammo-mag">30</span>
+          <span class="ammo-sep">/</span>
+          <span class="ammo-res" id="hud-ammo-res">120</span>
+        </div>
+        <div id="reload-wrap" class="hidden">
+          <div class="reload-label">ПЕРЕЗАРЯДКА...</div>
+          <div class="reload-bar-bg"><div class="reload-bar-fill" id="reload-bar-fill"></div></div>
+        </div>
+        <div class="grenade-row">
+          <span class="g-key">G</span> Граната: <strong id="hud-grenades">2</strong>
+          <span class="g-sep">|</span>
+          <span class="g-key">R</span> Перезарядка
+        </div>
+      </div>
+    </div>
+
+    <!-- Main Menu -->
+    <div id="menu-overlay" class="overlay">
+      <div class="menu-card">
+        <div class="menu-eyebrow">ТАКТИЧЕСКИЙ 3D ШУТЕР • THREE.JS</div>
+        <h1 class="menu-title">ОПЕРАЦИЯ <span>«ВЕКТОР»</span></h1>
+        <p class="menu-subtitle">Четыре боевые задачи. Улучшаемое вооружение. Тактический бой от первого лица.</p>
+
+        <div class="level-grid" id="level-grid">
+          <button class="level-card selected" data-level="0">
+            <div class="lc-num">01</div>
+            <div class="lc-body">
+              <div class="lc-name">Ночной склад</div>
+              <div class="lc-type">РАЗВЕДКА • НОЧЬ</div>
+              <div class="lc-desc">Зачистите патруль и скачайте данные с 3 серверов</div>
+            </div>
+          </button>
+          <button class="level-card" data-level="1">
+            <div class="lc-num">02</div>
+            <div class="lc-body">
+              <div class="lc-name">Портовый терминал</div>
+              <div class="lc-type">РАЗМИНИРОВАНИЕ • ДЕНЬ</div>
+              <div class="lc-desc">Обезвредьте 2 бомбы до истечения таймера</div>
+            </div>
+          </button>
+          <button class="level-card" data-level="2">
+            <div class="lc-num">03</div>
+            <div class="lc-body">
+              <div class="lc-name">Бункер 09</div>
+              <div class="lc-type">ОБОРОНА • ТЕМНОТА</div>
+              <div class="lc-desc">Удерживайте центр управления 90 секунд</div>
+            </div>
+          </button>
+          <button class="level-card" data-level="3">
+            <div class="lc-num">04</div>
+            <div class="lc-body">
+              <div class="lc-name">Промзона: Крыша</div>
+              <div class="lc-type">БОСС • ЗАКАТ</div>
+              <div class="lc-desc">Уничтожьте Экзо-Мех с энергоядром и его дронов</div>
+            </div>
+          </button>
+        </div>
+
+        <div class="menu-actions">
+          <button id="btn-start" class="btn-primary">НАЧАТЬ ОПЕРАЦИЮ</button>
+          <div class="menu-settings">
+            <label class="setting-item">
+              <span>Чувствительность</span>
+              <input type="range" id="sens-slider" min="0.4" max="2.2" step="0.1" value="1.0" />
+            </label>
+            <button id="btn-sound" class="btn-secondary">Звук: ВКЛ</button>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <span><b>WASD</b> движение</span>
+          <span><b>Shift</b> спринт</span>
+          <span><b>Space</b> прыжок</span>
+          <span><b>ЛКМ</b> огонь</span>
+          <span><b>ПКМ</b> прицел</span>
+          <span><b>R</b> перезарядка</span>
+          <span><b>E</b> действие</span>
+          <span><b>G</b> граната</span>
+          <span><b>1/2/3</b> оружие</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pause Menu -->
+    <div id="pause-overlay" class="overlay hidden">
+      <div class="modal-card compact">
+        <h2>ПАУЗА</h2>
+        <p class="modal-sub" id="pause-mission-info">Миссия 1: Ночной склад</p>
+        <div class="modal-buttons">
+          <button id="btn-resume" class="btn-primary">ПРОДОЛЖИТЬ</button>
+          <button id="btn-restart" class="btn-secondary">ПЕРЕЗАПУСТИТЬ МИССИЮ</button>
+          <button id="btn-menu" class="btn-ghost">В ГЛАВНОЕ МЕНЮ</button>
+        </div>
+        <div class="modal-settings">
+          <label class="setting-item">
+            <span>Чувствительность мыши</span>
+            <input type="range" id="pause-sens-slider" min="0.4" max="2.2" step="0.1" value="1.0" />
+          </label>
+          <button id="btn-pause-sound" class="btn-secondary">Звук: ВКЛ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reward Modal -->
+    <div id="reward-overlay" class="overlay hidden">
+      <div class="modal-card wide">
+        <div class="reward-badge">УРОВЕНЬ ЗАВЕРШЁН</div>
+        <h2>Миссия выполнена! Выберите награду</h2>
+        <div class="stats-strip" id="reward-stats"></div>
+        <div class="reward-grid" id="reward-grid"></div>
+      </div>
+    </div>
+
+    <!-- Game Over Overlay -->
+    <div id="gameover-overlay" class="overlay hidden">
+      <div class="modal-card compact danger">
+        <div class="reward-badge danger">СВЯЗЬ ПОТЕРЯНА</div>
+        <h2 id="gameover-title">МИССИЯ ПРОВАЛЕНА</h2>
+        <p class="modal-sub" id="gameover-reason">Оперативник выбыл из строя</p>
+        <div class="stats-strip" id="gameover-stats"></div>
+        <div class="modal-buttons">
+          <button id="btn-retry" class="btn-primary">ПОПРОБОВАТЬ СНОВА</button>
+          <button id="btn-gameover-menu" class="btn-ghost">В ГЛАВНОЕ МЕНЮ</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Campaign Victory Overlay -->
+    <div id="victory-overlay" class="overlay hidden">
+      <div class="modal-card compact victory">
+        <div class="reward-badge victory">КАМПАНИЯ ЗАВЕРШЕНА</div>
+        <h2>ОПЕРАЦИЯ «ВЕКТОР» ВЫПОЛНЕНА</h2>
+        <p class="modal-sub">Все 4 миссии пройдены, угроза ликвидирована.</p>
+        <div class="stats-strip" id="victory-stats"></div>
+        <div class="modal-buttons">
+          <button id="btn-play-again" class="btn-primary">НАЧАТЬ ЗАНОВО</button>
+          <button id="btn-victory-menu" class="btn-ghost">В ГЛАВНОЕ МЕНЮ</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/game.js"></script>
+</body>
+</html>
