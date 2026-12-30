@@ -1,5 +1,10 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { LEVELS, buildLevelGeometry } from './levels.js';
+import { getTexture } from './textures.js';
 import {
   createWeaponViewModel,
   createEnemyModel,
@@ -83,31 +88,77 @@ const ui = {
   gameoverReason: el('gameover-reason'),
   gameoverStats: el('gameover-stats'),
   victoryStats: el('victory-stats'),
+  touchControls: el('touch-controls'),
+  touchLookZone: el('touch-look-zone'),
+  joystickZone: el('joystick-zone'),
+  joystickBase: el('joystick-base'),
+  joystickThumb: el('joystick-thumb'),
+  btnTouchFire: el('btn-touch-fire'),
+  btnTouchReload: el('btn-touch-reload'),
+  btnTouchJump: el('btn-touch-jump'),
+  btnTouchE: el('btn-touch-e'),
 };
 
-// ===== Renderer / Scene / Camera =====
+// ===== Touch Detection =====
+const isTouchDevice =
+  'ontouchstart' in window ||
+  (navigator.maxTouchPoints && navigator.maxTouchPoints > 0) ||
+  window.matchMedia('(pointer: coarse)').matches;
+
+const touchMove = { x: 0, y: 0 };
+let touchFireHeld = false;
+let touchEHeld = false;
+
+// ===== Renderer / Scene / Camera / Post-Processing =====
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.12;
+renderer.toneMappingExposure = 1.4;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
+
+// Realistic HDRI environment lighting via PMREMGenerator + RoomEnvironment
+const pmremGenerator = new THREE.PMREMGenerator(renderer);
+const roomEnv = new RoomEnvironment();
+const envRT = pmremGenerator.fromScene(roomEnv, 0.04);
+scene.environment = envRT.texture;
+scene.environmentIntensity = 0.72;
+roomEnv.dispose();
+pmremGenerator.dispose();
+
 const camera = new THREE.PerspectiveCamera(BASE_FOV, window.innerWidth / window.innerHeight, 0.08, 300);
 scene.add(camera);
 
 const weaponAnchor = new THREE.Group();
 camera.add(weaponAnchor);
-const muzzleLight = new THREE.PointLight(0xffd27d, 0, 8);
+const muzzleLight = new THREE.PointLight(0xffd27d, 0, 10);
 muzzleLight.position.set(0.15, -0.1, -1.0);
 camera.add(muzzleLight);
 
+// EffectComposer + RenderPass + UnrealBloomPass (natural glow on lamps, lasers, LEDs, sparks)
+const composer = new EffectComposer(renderer);
+const renderPass = new RenderPass(scene, camera);
+composer.addPass(renderPass);
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  0.28, // strength (0.25–0.35)
+  0.42, // radius
+  0.85  // threshold
+);
+composer.addPass(bloomPass);
+
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(w, h);
+  composer.setSize(w, h);
+  bloomPass.setSize(w, h);
 });
 
 // ===== Game State =====
@@ -125,6 +176,7 @@ let pickups = [];
 let projectiles = []; // grenades & enemy plasma orbs
 let tracers = [];
 let particles = [];
+let bulletDecals = [];
 
 let sensitivity = 1.0;
 let pointerLocked = false;
@@ -287,6 +339,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 
 function requestPointerLockSafe() {
+  if (isTouchDevice) return;
   try {
     if (canvas.requestPointerLock) {
       const p = canvas.requestPointerLock();
@@ -358,6 +411,7 @@ function clearLevelObjects() {
   for (const pr of projectiles) scene.remove(pr.mesh);
   for (const t of tracers) scene.remove(t.mesh);
   for (const pt of particles) scene.remove(pt.mesh);
+  for (const dc of bulletDecals) scene.remove(dc);
 
   enemies = [];
   objectives = [];
@@ -365,6 +419,7 @@ function clearLevelObjects() {
   projectiles = [];
   tracers = [];
   particles = [];
+  bulletDecals = [];
   colliders = [];
   radarWalls = [];
   ui.killFeed.innerHTML = '';
@@ -460,7 +515,11 @@ function startLevel(index) {
   updatePerksHUD();
 
   gameState = 'playing';
-  showToast(`${cfg.name}: ${cfg.objectiveText}`, 3.5);
+  if (ui.touchControls) {
+    const showTouch = isTouchDevice || window.innerWidth <= 768;
+    ui.touchControls.classList.toggle('hidden', !showTouch);
+  }
+  showToast(`${cfg.name}: ${cfg.objectiveText}`, 3.0);
   sound.unlock();
   requestPointerLockSafe();
 }
@@ -659,7 +718,13 @@ function tryShoot() {
         spawnParticles(endPoint, 0x38bdf8, 16, 8);
       }
     } else if (wallHits.length > 0) {
-      spawnParticles(endPoint, spec.id === 'plasma' ? 0x38bdf8 : 0xfde68a, spec.id === 'plasma' ? 12 : 4, 4.5);
+      const hit = wallHits[0];
+      const worldNormal = hit.face
+        ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize()
+        : new THREE.Vector3(0, 1, 0);
+      spawnBulletDecal(endPoint, worldNormal, spec.id === 'plasma' ? 0.34 : 0.16);
+      spawnParticles(endPoint, spec.id === 'plasma' ? 0x38bdf8 : 0xfde68a, spec.id === 'plasma' ? 14 : 5, 5.2);
+      spawnParticles(endPoint, 0x9ca3af, 3, 2.4); // concrete dust puff
       if (spec.splashRadius) {
         applySplashDamage(endPoint, spec.splashRadius, Math.round(spec.damage * 0.65), null);
       }
@@ -676,6 +741,31 @@ function tryShoot() {
 
   updateWeaponHUD();
   if (slot.mag <= 0 && slot.reserve > 0) startReload();
+}
+
+const bulletDecalGeo = new THREE.PlaneGeometry(1, 1);
+let bulletDecalMat = null;
+function spawnBulletDecal(point, normal, size = 0.16) {
+  if (!bulletDecalMat) {
+    bulletDecalMat = new THREE.MeshBasicMaterial({
+      map: getTexture('bullet_hole'),
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+  }
+  const mesh = new THREE.Mesh(bulletDecalGeo, bulletDecalMat);
+  mesh.scale.set(size, size, 1);
+  mesh.position.copy(point).addScaledVector(normal, 0.015);
+  mesh.lookAt(point.clone().add(normal));
+  mesh.rotateZ(Math.random() * Math.PI * 2);
+  scene.add(mesh);
+  bulletDecals.push(mesh);
+  if (bulletDecals.length > 90) {
+    const old = bulletDecals.shift();
+    scene.remove(old);
+  }
 }
 
 function applySplashDamage(center, radius, maxDmg, excludeEnemy) {
@@ -1157,7 +1247,7 @@ function update(dt) {
 
   missionTime += dt;
 
-  // Player Movement
+  // Player Movement (Keyboard + Mobile Virtual Joystick)
   const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
   const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
   const wish = new THREE.Vector3();
@@ -1165,7 +1255,9 @@ function update(dt) {
   if (keys.has('KeyS') || keys.has('ArrowDown')) wish.sub(forward);
   if (keys.has('KeyD') || keys.has('ArrowRight')) wish.add(right);
   if (keys.has('KeyA') || keys.has('ArrowLeft')) wish.sub(right);
-  if (wish.lengthSq() > 0) wish.normalize();
+  if (Math.abs(touchMove.y) > 0.08) wish.addScaledVector(forward, -touchMove.y);
+  if (Math.abs(touchMove.x) > 0.08) wish.addScaledVector(right, touchMove.x);
+  if (wish.lengthSq() > 1) wish.normalize();
 
   const wantsSprint = (keys.has('ShiftLeft') || keys.has('ShiftRight')) && wish.lengthSq() > 0 && !mouseRight;
   const sprinting = wantsSprint && player.stamina > 4;
@@ -1260,7 +1352,7 @@ function update(dt) {
 
   // Firing & Reloading
   if (player.fireCooldown > 0) player.fireCooldown -= dt;
-  if (mouseLeft && spec.auto && !player.reloading) {
+  if ((mouseLeft || touchFireHeld) && spec.auto && !player.reloading) {
     tryShoot();
   }
   if (player.reloading) {
@@ -1348,7 +1440,7 @@ function update(dt) {
   if (promptObj) {
     ui.interactPrompt.classList.remove('hidden');
     ui.interactText.textContent = promptObj.label;
-    if (keys.has('KeyE')) {
+    if (keys.has('KeyE') || touchEHeld) {
       const dur = cfg.interactDuration || 2.5;
       promptObj.progress += dt / dur;
       promptObj.beepAcc += dt;
@@ -1653,7 +1745,7 @@ function animate(now) {
     update(dt);
   }
 
-  renderer.render(scene, camera);
+  composer.render();
 }
 
 // ===== Menu & UI Bindings =====
@@ -1690,6 +1782,10 @@ el('btn-play-again').addEventListener('click', () => {
 
 const returnToMenu = () => {
   gameState = 'menu';
+  touchMove.x = 0;
+  touchMove.y = 0;
+  touchFireHeld = false;
+  touchEHeld = false;
   exitPointerLockSafe();
   ui.hud.classList.add('hidden');
   ui.pauseOverlay.classList.add('hidden');
@@ -1703,6 +1799,14 @@ const returnToMenu = () => {
 el('btn-menu').addEventListener('click', returnToMenu);
 el('btn-gameover-menu').addEventListener('click', returnToMenu);
 el('btn-victory-menu').addEventListener('click', returnToMenu);
+
+// Allow tapping weapon slots directly (great for mobile)
+ui.weaponSlots.querySelectorAll('.slot').forEach((slotEl) => {
+  slotEl.addEventListener('click', () => {
+    if (gameState !== 'playing') return;
+    player.switchWeapon(Number(slotEl.dataset.slot));
+  });
+});
 
 const syncSens = (val) => {
   sensitivity = parseFloat(val);
@@ -1720,6 +1824,130 @@ const toggleMute = () => {
 };
 el('btn-sound').addEventListener('click', toggleMute);
 el('btn-pause-sound').addEventListener('click', toggleMute);
+
+// ===== Mobile Touch Controls =====
+if (ui.joystickZone && ui.joystickBase && ui.joystickThumb) {
+  let joyTouchId = null;
+  let joyOrigin = { x: 0, y: 0 };
+  const maxR = 44;
+
+  ui.joystickZone.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    sound.unlock();
+    const t = e.changedTouches[0];
+    joyTouchId = t.identifier;
+    const rect = ui.joystickBase.getBoundingClientRect();
+    joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }, { passive: false });
+
+  ui.joystickZone.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier !== joyTouchId) continue;
+      let dx = t.clientX - joyOrigin.x;
+      let dy = t.clientY - joyOrigin.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      touchMove.x = dx / maxR;
+      touchMove.y = dy / maxR;
+      ui.joystickThumb.style.transform = `translate(${dx}px, ${dy}px)`;
+    }
+  }, { passive: false });
+
+  const endJoy = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === joyTouchId) {
+        joyTouchId = null;
+        touchMove.x = 0;
+        touchMove.y = 0;
+        ui.joystickThumb.style.transform = 'translate(0px, 0px)';
+      }
+    }
+  };
+  ui.joystickZone.addEventListener('touchend', endJoy);
+  ui.joystickZone.addEventListener('touchcancel', endJoy);
+}
+
+if (ui.touchLookZone) {
+  let lookTouchId = null;
+  let lastLook = { x: 0, y: 0 };
+
+  ui.touchLookZone.addEventListener('touchstart', (e) => {
+    if (gameState !== 'playing') return;
+    e.preventDefault();
+    sound.unlock();
+    const t = e.changedTouches[0];
+    lookTouchId = t.identifier;
+    lastLook = { x: t.clientX, y: t.clientY };
+  }, { passive: false });
+
+  ui.touchLookZone.addEventListener('touchmove', (e) => {
+    if (gameState !== 'playing') return;
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier !== lookTouchId) continue;
+      const dx = t.clientX - lastLook.x;
+      const dy = t.clientY - lastLook.y;
+      lastLook = { x: t.clientX, y: t.clientY };
+      const sens = 0.0052 * sensitivity;
+      player.yaw -= dx * sens;
+      player.pitch = Math.max(-1.42, Math.min(1.42, player.pitch - dy * sens));
+    }
+  }, { passive: false });
+
+  const endLook = (e) => {
+    for (const t of e.changedTouches) {
+      if (t.identifier === lookTouchId) lookTouchId = null;
+    }
+  };
+  ui.touchLookZone.addEventListener('touchend', endLook);
+  ui.touchLookZone.addEventListener('touchcancel', endLook);
+}
+
+if (ui.btnTouchFire) {
+  ui.btnTouchFire.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    sound.unlock();
+    touchFireHeld = true;
+    tryShoot();
+  }, { passive: false });
+  const endFire = () => { touchFireHeld = false; };
+  ui.btnTouchFire.addEventListener('touchend', endFire);
+  ui.btnTouchFire.addEventListener('touchcancel', endFire);
+}
+
+if (ui.btnTouchReload) {
+  ui.btnTouchReload.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    sound.unlock();
+    startReload();
+  }, { passive: false });
+}
+
+if (ui.btnTouchJump) {
+  ui.btnTouchJump.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    sound.unlock();
+    if (player.onGround) {
+      player.vel.y = JUMP_VEL;
+      player.onGround = false;
+    }
+  }, { passive: false });
+}
+
+if (ui.btnTouchE) {
+  ui.btnTouchE.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    sound.unlock();
+    touchEHeld = true;
+  }, { passive: false });
+  const endE = () => { touchEHeld = false; };
+  ui.btnTouchE.addEventListener('touchend', endE);
+  ui.btnTouchE.addEventListener('touchcancel', endE);
+}
 
 // Boot
 loadMenuPreview(0);

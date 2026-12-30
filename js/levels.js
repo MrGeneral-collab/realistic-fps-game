@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getTexture, createSkyGradient } from './textures.js';
+import { getTexture, getPBRTextures, createSkyGradient } from './textures.js';
 
 export const LEVELS = [
   {
@@ -272,18 +272,18 @@ export function buildLevelGeometry(scene, config) {
   });
   group.add(new THREE.Mesh(skyGeo, skyMat));
 
-  // Fog
-  scene.fog = new THREE.FogExp2(config.fogColor, config.fogDensity);
+  // Subtle atmospheric FogExp2 for depth and distance
+  scene.fog = new THREE.FogExp2(config.fogColor, Math.min(config.fogDensity, 0.015));
   scene.background = new THREE.Color(config.fogColor);
 
-  // Lights
-  const amb = new THREE.AmbientLight(config.ambient.color, config.ambient.intensity);
+  // Lights: stronger ambient/hemi + crisp soft-shadow DirectionalLight
+  const amb = new THREE.AmbientLight(config.ambient.color, config.ambient.intensity * 1.15);
   group.add(amb);
 
-  const hemi = new THREE.HemisphereLight(config.hemi.sky, config.hemi.ground, config.hemi.intensity);
+  const hemi = new THREE.HemisphereLight(config.hemi.sky, config.hemi.ground, config.hemi.intensity * 1.35);
   group.add(hemi);
 
-  const sun = new THREE.DirectionalLight(config.sun.color, config.sun.intensity);
+  const sun = new THREE.DirectionalLight(config.sun.color, config.sun.intensity * 1.15);
   sun.position.set(...config.sun.pos);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -294,29 +294,43 @@ export function buildLevelGeometry(scene, config) {
   sun.shadow.camera.right = sc;
   sun.shadow.camera.top = sc;
   sun.shadow.camera.bottom = -sc;
-  sun.shadow.bias = -0.0008;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.03;
   group.add(sun);
 
   for (const pl of config.pointLights || []) {
-    const light = new THREE.PointLight(pl.color, pl.intensity, pl.dist, 1.5);
+    const light = new THREE.PointLight(pl.color, pl.intensity * 1.35, pl.dist * 1.25, 1.35);
     light.position.set(pl.x, pl.y, pl.z);
     group.add(light);
 
-    // Small emissive fixture bulb
-    const bulb = new THREE.Mesh(
-      new THREE.BoxGeometry(0.6, 0.14, 0.6),
-      new THREE.MeshBasicMaterial({ color: pl.color })
+    // Bloom-ready emissive fixture strip
+    const housing = new THREE.Mesh(
+      new THREE.BoxGeometry(1.15, 0.16, 0.42),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.8 })
     );
-    bulb.position.set(pl.x, pl.y + 0.15, pl.z);
+    housing.position.set(pl.x, pl.y + 0.24, pl.z);
+    group.add(housing);
+
+    const bulb = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.08, 0.26),
+      new THREE.MeshBasicMaterial({ color: pl.color, toneMapped: false })
+    );
+    bulb.position.set(pl.x, pl.y + 0.13, pl.z);
     group.add(bulb);
   }
 
-  // Floor
+  // Floor with full PBR textures (albedo + normal + roughness)
   const half = config.size / 2;
+  const floorRep = Math.round(config.size / 6);
+  const floorPBR = getPBRTextures(config.floorTex, floorRep, floorRep);
   const floorMat = new THREE.MeshStandardMaterial({
-    map: getTexture(config.floorTex, Math.round(config.size / 6), Math.round(config.size / 6)),
-    roughness: config.floorTex === 'asphalt' ? 0.52 : 0.85,
-    metalness: config.floorTex === 'bunker_floor' ? 0.35 : 0.08,
+    map: floorPBR.map,
+    normalMap: floorPBR.normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: floorPBR.roughnessMap,
+    roughness: config.floorTex === 'asphalt' ? 0.82 : 0.92,
+    metalness: config.floorTex === 'bunker_floor' ? 0.42 : 0.12,
+    envMapIntensity: 1.05,
   });
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(config.size, config.size), floorMat);
   floor.rotation.x = -Math.PI / 2;
@@ -329,8 +343,8 @@ export function buildLevelGeometry(scene, config) {
       new THREE.PlaneGeometry(18, 18),
       new THREE.MeshStandardMaterial({
         map: getTexture('helipad', 1, 1),
-        roughness: 0.75,
-        metalness: 0.1,
+        roughness: 0.72,
+        metalness: 0.15,
       })
     );
     pad.rotation.x = -Math.PI / 2;
@@ -339,8 +353,8 @@ export function buildLevelGeometry(scene, config) {
     group.add(pad);
 
     // Dramatic background skyline silhouettes
-    const bMat = new THREE.MeshStandardMaterial({ color: 0x16131c, roughness: 0.9, metalness: 0.3 });
-    const winMat = new THREE.MeshBasicMaterial({ color: 0xfdba74 });
+    const bMat = new THREE.MeshStandardMaterial({ color: 0x201a2a, roughness: 0.82, metalness: 0.35 });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0xfdba74, toneMapped: false });
     for (let i = 0; i < 18; i++) {
       const ang = (i / 18) * Math.PI * 2;
       const dist = 56 + (i % 3) * 14;
@@ -351,20 +365,24 @@ export function buildLevelGeometry(scene, config) {
       const tower = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bw), bMat);
       tower.position.set(bx, bh / 2 - 22, bz);
       group.add(tower);
-      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 6, 6), winMat);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.5, 6, 6), winMat);
       beacon.position.set(bx, bh - 21.5, bz);
       group.add(beacon);
     }
   }
 
-  // Bunker ceiling
+  // Bunker ceiling with PBR texture
   if (config.hasCeiling) {
+    const ceilPBR = getPBRTextures('bunker_floor', floorRep, floorRep);
     const ceil = new THREE.Mesh(
       new THREE.PlaneGeometry(config.size, config.size),
       new THREE.MeshStandardMaterial({
-        color: 0x171c22,
-        roughness: 0.9,
-        metalness: 0.25,
+        map: ceilPBR.map,
+        normalMap: ceilPBR.normalMap,
+        roughnessMap: ceilPBR.roughnessMap,
+        color: 0x8b95a5,
+        roughness: 0.85,
+        metalness: 0.35,
       })
     );
     ceil.rotation.x = Math.PI / 2;
@@ -372,13 +390,18 @@ export function buildLevelGeometry(scene, config) {
     group.add(ceil);
   }
 
-  // Perimeter walls
+  // Perimeter walls with full PBR maps
   const wh = config.wallHeight;
   const wt = 1.6;
+  const wallPBR = getPBRTextures(config.wallTex, 8, 1);
   const wallMat = new THREE.MeshStandardMaterial({
-    map: getTexture(config.wallTex, 8, 1),
-    roughness: 0.72,
-    metalness: 0.28,
+    map: wallPBR.map,
+    normalMap: wallPBR.normalMap,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: wallPBR.roughnessMap,
+    roughness: 0.85,
+    metalness: 0.32,
+    envMapIntensity: 1.0,
   });
 
   const perimeter = [
@@ -402,16 +425,22 @@ export function buildLevelGeometry(scene, config) {
     });
   }
 
-  // Obstacles
+  // Obstacles with PBR maps
   const matCache = new Map();
   for (const [x, z, w, h, d, texKey] of config.obstacles) {
     if (!matCache.has(texKey)) {
+      const pbr = getPBRTextures(texKey, 1, 1);
+      const isContainer = texKey.startsWith('container');
       matCache.set(
         texKey,
         new THREE.MeshStandardMaterial({
-          map: getTexture(texKey, 1, 1),
-          roughness: texKey.startsWith('container') ? 0.52 : 0.75,
-          metalness: texKey.startsWith('container') ? 0.42 : 0.16,
+          map: pbr.map,
+          normalMap: pbr.normalMap,
+          normalScale: new THREE.Vector2(isContainer ? 1.15 : 0.9, isContainer ? 1.15 : 0.9),
+          roughnessMap: pbr.roughnessMap,
+          roughness: isContainer ? 0.62 : 0.86,
+          metalness: isContainer ? 0.56 : 0.18,
+          envMapIntensity: isContainer ? 1.15 : 0.95,
         })
       );
     }
@@ -431,9 +460,12 @@ export function buildLevelGeometry(scene, config) {
     radarWalls.push({ x, z, w, d });
   }
 
+  // InstancedMesh environmental props (pipes, wall lamps, floor plates, debris pebbles)
+  addInstancedDetails(group, config, colliders);
+
   // Port crane landmark for Level 2 atmosphere
   if (config.id === 1) {
-    const craneMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.5, metalness: 0.6 });
+    const craneMat = new THREE.MeshStandardMaterial({ color: 0xea580c, roughness: 0.48, metalness: 0.65 });
     const leg1 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 22, 1.5), craneMat);
     leg1.position.set(-28, 11, -30);
     const leg2 = new THREE.Mesh(new THREE.BoxGeometry(1.5, 22, 1.5), craneMat);
@@ -445,4 +477,116 @@ export function buildLevelGeometry(scene, config) {
 
   scene.add(group);
   return { group, colliders, radarWalls };
+}
+
+function addInstancedDetails(group, config, colliders) {
+  const dummy = new THREE.Object3D();
+  const half = config.size / 2;
+
+  // 1) Perimeter & ceiling industrial pipes
+  const pipeGeo = new THREE.CylinderGeometry(0.16, 0.16, 1, 8);
+  const pipeMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.38, metalness: 0.85, envMapIntensity: 1.2 });
+  const pipeCount = config.hasCeiling ? 14 : 8;
+  const pipes = new THREE.InstancedMesh(pipeGeo, pipeMat, pipeCount);
+  let pi = 0;
+  // Horizontal wall conduits
+  for (let side = 0; side < 4 && pi < pipeCount; side++) {
+    for (const hOff of [config.wallHeight - 0.85, config.wallHeight - 1.35]) {
+      if (pi >= pipeCount) break;
+      dummy.position.set(
+        side === 2 ? -half + 0.25 : side === 3 ? half - 0.25 : 0,
+        Math.max(1.2, hOff),
+        side === 0 ? -half + 0.25 : side === 1 ? half - 0.25 : 0
+      );
+      dummy.rotation.set(side >= 2 ? Math.PI / 2 : 0, 0, side < 2 ? Math.PI / 2 : 0);
+      dummy.scale.set(1, config.size - 1.5, 1);
+      dummy.updateMatrix();
+      pipes.setMatrixAt(pi++, dummy.matrix);
+    }
+  }
+  // Overhead bunker ceiling beams/pipes
+  if (config.hasCeiling) {
+    for (let z = -half + 6; z <= half - 6 && pi < pipeCount; z += 8) {
+      dummy.position.set(0, config.wallHeight - 0.28, z);
+      dummy.rotation.set(0, 0, Math.PI / 2);
+      dummy.scale.set(1.3, config.size - 1, 1.3);
+      dummy.updateMatrix();
+      pipes.setMatrixAt(pi++, dummy.matrix);
+    }
+  }
+  pipes.count = pi;
+  pipes.instanceMatrix.needsUpdate = true;
+  group.add(pipes);
+
+  // 2) Perimeter glowing industrial wall sconces (bloom-ready)
+  const lampGeo = new THREE.BoxGeometry(0.9, 0.14, 0.18);
+  const lampColor = config.id === 1 ? 0xfff7ed : config.id === 3 ? 0xfb923c : config.id === 2 ? 0xf59e0b : 0x38bdf8;
+  const lampMat = new THREE.MeshBasicMaterial({ color: lampColor, toneMapped: false });
+  const lampPositions = [];
+  for (let p = -half + 9; p <= half - 9; p += 14) {
+    lampPositions.push([p, Math.min(config.wallHeight - 0.5, 4.4), -half + 0.15, 0]);
+    lampPositions.push([p, Math.min(config.wallHeight - 0.5, 4.4), half - 0.15, 0]);
+    lampPositions.push([-half + 0.15, Math.min(config.wallHeight - 0.5, 4.4), p, Math.PI / 2]);
+    lampPositions.push([half - 0.15, Math.min(config.wallHeight - 0.5, 4.4), p, Math.PI / 2]);
+  }
+  const lamps = new THREE.InstancedMesh(lampGeo, lampMat, lampPositions.length);
+  lampPositions.forEach(([x, y, z, ry], i) => {
+    dummy.position.set(x, y, z);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    lamps.setMatrixAt(i, dummy.matrix);
+  });
+  lamps.instanceMatrix.needsUpdate = true;
+  group.add(lamps);
+
+  // 3) Subtle metal floor plates / grates
+  const plateGeo = new THREE.BoxGeometry(2.6, 0.04, 2.6);
+  const plateMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.48, metalness: 0.65 });
+  const platePositions = [];
+  for (let x = -half + 7; x < half - 6; x += 12) {
+    for (let z = -half + 7; z < half - 6; z += 12) {
+      if ((Math.abs(x) + Math.abs(z)) % 2 === 0) continue;
+      platePositions.push([x, z]);
+    }
+  }
+  const plates = new THREE.InstancedMesh(plateGeo, plateMat, platePositions.length);
+  plates.receiveShadow = true;
+  platePositions.forEach(([x, z], i) => {
+    dummy.position.set(x, 0.02, z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    plates.setMatrixAt(i, dummy.matrix);
+  });
+  plates.instanceMatrix.needsUpdate = true;
+  group.add(plates);
+
+  // 4) Scattered rubble / concrete pebbles (non-colliding micro detail)
+  const pebbleGeo = new THREE.DodecahedronGeometry(0.14, 0);
+  const pebbleMat = new THREE.MeshStandardMaterial({ color: 0x646c75, roughness: 0.92, metalness: 0.08 });
+  const pebbleCount = 72;
+  const pebbles = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
+  let placed = 0;
+  for (let tries = 0; tries < 220 && placed < pebbleCount; tries++) {
+    const x = (Math.random() - 0.5) * (config.size - 4);
+    const z = (Math.random() - 0.5) * (config.size - 4);
+    let inside = false;
+    for (const c of colliders) {
+      if (x > c.minX - 0.4 && x < c.maxX + 0.4 && z > c.minZ - 0.4 && z < c.maxZ + 0.4) {
+        inside = true;
+        break;
+      }
+    }
+    if (inside) continue;
+    const s = 0.55 + Math.random() * 1.1;
+    dummy.position.set(x, 0.05 * s, z);
+    dummy.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+    dummy.scale.set(s * 1.2, s * 0.55, s);
+    dummy.updateMatrix();
+    pebbles.setMatrixAt(placed++, dummy.matrix);
+  }
+  pebbles.count = placed;
+  pebbles.instanceMatrix.needsUpdate = true;
+  group.add(pebbles);
 }

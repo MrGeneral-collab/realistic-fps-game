@@ -1038,12 +1038,270 @@ html, body {
   color: #e0f2fe;
 }
 
-@media (max-width: 780px) {
+/* ===== Mobile Touch Controls ===== */
+#touch-controls {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  touch-action: none;
+}
+
+#touch-look-zone {
+  position: absolute;
+  top: 112px;
+  right: 0;
+  bottom: 0;
+  left: 40%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#joystick-zone {
+  position: absolute;
+  left: 14px;
+  bottom: 18px;
+  width: 136px;
+  height: 136px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+#joystick-base {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: rgba(11, 18, 30, 0.48);
+  border: 2px solid rgba(56, 189, 248, 0.5);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#joystick-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, rgba(125, 211, 252, 0.9), rgba(14, 165, 233, 0.65));
+  border: 2px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 4px 16px rgba(14, 165, 233, 0.45);
+  transform: translate(0px, 0px);
+  transition: transform 0.04s linear;
+}
+
+#touch-actions {
+  position: absolute;
+  right: 14px;
+  bottom: 18px;
+  display: grid;
+  grid-template-columns: repeat(2, 64px);
+  gap: 10px;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-btn {
+  width: 64px;
+  height: 56px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  background: rgba(11, 18, 30, 0.66);
+  color: #f8fafc;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.7px;
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+}
+
+.touch-btn:active {
+  transform: scale(0.92);
+  filter: brightness(1.25);
+}
+
+.touch-fire {
+  grid-column: span 2;
+  height: 62px;
+  background: rgba(220, 38, 38, 0.72);
+  border-color: rgba(252, 165, 165, 0.85);
+  font-size: 15px;
+  letter-spacing: 1.5px;
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.38);
+}
+
+.touch-reload {
+  border-color: rgba(245, 158, 11, 0.75);
+  color: #fde68a;
+  font-size: 10px;
+}
+
+.touch-jump {
+  border-color: rgba(56, 189, 248, 0.75);
+  color: #bae6fd;
+  font-size: 10px;
+}
+
+.touch-e {
+  grid-column: span 2;
+  height: 44px;
+  border-color: rgba(34, 197, 94, 0.8);
+  background: rgba(22, 101, 52, 0.6);
+  color: #bbf7d0;
+  font-size: 15px;
+}
+
+.weapon-slots .slot {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+@media (max-width: 768px) {
   .level-grid, .reward-grid {
     grid-template-columns: 1fr;
   }
+
+  #hud-top-left {
+    top: 8px;
+    left: 8px;
+    min-width: 0;
+    width: calc(100vw - 118px);
+    max-width: calc(100vw - 118px);
+    padding: 8px 10px;
+  }
+
+  .mission-tag {
+    font-size: 9px;
+    letter-spacing: 1.1px;
+  }
+
+  .mission-title {
+    font-size: 14px;
+  }
+
+  .objective-row {
+    font-size: 11px;
+    margin-top: 3px;
+  }
+
+  .objective-progress-wrap {
+    margin-top: 4px;
+  }
+
+  .objective-counter {
+    font-size: 12px;
+  }
+
+  .objective-timer {
+    font-size: 12px;
+    padding: 1px 6px;
+  }
+
+  .objective-sub {
+    font-size: 10px;
+  }
+
+  #hud-top-right {
+    top: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+
   .radar-wrap {
-    width: 124px;
-    height: 124px;
+    width: 94px;
+    height: 94px;
+  }
+
+  .radar-label {
+    font-size: 7px;
+    bottom: 4px;
+  }
+
+  .radar-compass {
+    font-size: 8px;
+    top: 3px;
+  }
+
+  #boss-hud {
+    top: 110px;
+    width: 90vw;
+    padding: 6px 10px;
+  }
+
+  #hud-toast {
+    top: 118px;
+    max-width: 88vw;
+    text-align: center;
+    font-size: 12px;
+    padding: 6px 12px;
+  }
+
+  #hud-bottom-left {
+    bottom: 164px;
+    left: 8px;
+    width: 158px;
+    padding: 7px 9px;
+  }
+
+  .vital-row {
+    gap: 5px;
+    margin-bottom: 4px;
+  }
+
+  .vital-label {
+    width: 22px;
+    font-size: 9px;
+  }
+
+  .vital-value {
+    width: 26px;
+    font-size: 11px;
+  }
+
+  #hud-bottom-right {
+    bottom: 196px;
+    right: 8px;
+    min-width: 0;
+    padding: 7px 9px;
+  }
+
+  .weapon-current-name {
+    font-size: 10px;
+  }
+
+  .ammo-mag {
+    font-size: 24px;
+  }
+
+  .ammo-res {
+    font-size: 14px;
+  }
+
+  .grenade-row {
+    display: none;
+  }
+
+  .weapon-slots .slot {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+
+  #interact-prompt {
+    bottom: 34%;
+    padding: 7px 11px;
+  }
+
+  .menu-card, .modal-card {
+    padding: 18px;
+    max-height: 92vh;
+    overflow-y: auto;
   }
 }
+
